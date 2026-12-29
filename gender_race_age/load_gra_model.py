@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 
-from face_analysis.core.device import get_device
+from face_analysis.core.device import get_device, load_torchscript
 from gender_race_age.gra_model import MultiTaskEfficientNetB0
 
 MODULE_DIR = Path(__file__).resolve().parent
@@ -49,11 +49,18 @@ def load_model(
         gra_model.load_state_dict(filtered_state, strict=False)
         gra_model.float().eval().to(target_device)
 
-        resolved_script.parent.mkdir(parents=True, exist_ok=True)
-        scripted_model = torch.jit.script(gra_model)
-        scripted_model.save(str(resolved_script))
+        script_fn = getattr(getattr(torch, "jit", None), "script", None)
+        if not callable(script_fn):
+            return gra_model
 
-    gra_model = torch.jit.load(str(resolved_script), map_location=target_device)
+        try:
+            resolved_script.parent.mkdir(parents=True, exist_ok=True)
+            scripted_model = script_fn(gra_model)
+            scripted_model.save(str(resolved_script))
+        except (RuntimeError, TypeError, OSError):
+            return gra_model
+
+    gra_model = load_torchscript(resolved_script, map_location=target_device)
     gra_model.to(target_device)
     gra_model.eval()
     return gra_model

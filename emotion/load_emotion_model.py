@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 
 from emotion.emotion_model import EmotionEfficientNet
-from face_analysis.core.device import get_device
+from face_analysis.core.device import get_device, load_torchscript
 from face_analysis.core.labels import EMOTION_TO_IDX, IDX_TO_EMOTION
 
 MODULE_DIR = Path(__file__).resolve().parent
@@ -32,7 +32,7 @@ def load_model(
         resolved_jit = DEFAULT_JIT_PATH
 
     if resolved_jit.is_file():
-        emotion_model = torch.jit.load(str(resolved_jit), map_location=target_device)
+        emotion_model = load_torchscript(resolved_jit, map_location=target_device)
         emotion_model.to(target_device)
         emotion_model.eval()
         return emotion_model, dict(IDX_TO_EMOTION)
@@ -53,9 +53,13 @@ def load_model(
     emotion_model.load_state_dict(cleaned_state, strict=True)
     emotion_model.to(target_device).float().eval()
 
+    trace_fn = getattr(getattr(torch, "jit", None), "trace", None)
+    if not callable(trace_fn):
+        return emotion_model, idx_to_label
+
     try:
         dummy_input = torch.randn(1, 1, 112, 112).to(target_device)
-        scripted_model = torch.jit.trace(emotion_model, dummy_input)
+        scripted_model = trace_fn(emotion_model, dummy_input)
         resolved_jit.parent.mkdir(parents=True, exist_ok=True)
         scripted_model.save(str(resolved_jit))
         return scripted_model, idx_to_label

@@ -210,6 +210,65 @@ class ModuleBoundariesAndLoadersTests(unittest.TestCase):
         self.assertEqual(jit_calls, [str(script_file)])
         fake_tv_models.efficientnet_b0.assert_not_called()
 
+    def test_load_torchscript_supports_pytorch_2_16_serialization_namespace(self):
+        fake_torch = types.ModuleType("torch")
+        fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
+        fake_torch.device = lambda name: f"device:{name}"
+
+        class DummyJitModel:
+            def to(self, dev):
+                return self
+
+            def eval(self):
+                return self
+
+        calls: list[str] = []
+        fake_torch.jit = types.SimpleNamespace(
+            _serialization=types.SimpleNamespace(
+                load=lambda path, map_location=None: (calls.append(str(path)) or DummyJitModel())
+            )
+        )
+        fake_nn = types.ModuleType("torch.nn")
+        fake_nn.Module = object
+        fake_tv = types.ModuleType("torchvision")
+        fake_tv_models = types.ModuleType("torchvision.models")
+        fake_tv_models.EfficientNet_B0_Weights = types.SimpleNamespace(IMAGENET1K_V1="IMAGENET_DOWNLOAD")
+        fake_tv_models.efficientnet_b0 = mock.MagicMock()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            emo_jit = Path(tmp) / "model_emotion.pt"
+            gra_jit = Path(tmp) / "model_gra.pt"
+            emo_jit.write_bytes(b"emo")
+            gra_jit.write_bytes(b"gra")
+
+            with mock.patch.dict(
+                sys.modules,
+                {
+                    "torch": fake_torch,
+                    "torch.nn": fake_nn,
+                    "torchvision": fake_tv,
+                    "torchvision.models": fake_tv_models,
+                },
+            ):
+                for mod_name in (
+                    "face_analysis.core.device",
+                    "face_analysis.core.attention",
+                    "emotion.emotion_model",
+                    "emotion.load_emotion_model",
+                    "gender_race_age.gra_model",
+                    "gender_race_age.load_gra_model",
+                ):
+                    sys.modules.pop(mod_name, None)
+
+                emo_loader = importlib.import_module("emotion.load_emotion_model")
+                gra_loader = importlib.import_module("gender_race_age.load_gra_model")
+                emo_model, _ = emo_loader.load_model(jit_model_path=str(emo_jit))
+                gra_model = gra_loader.load_model(script_path=str(gra_jit))
+
+        self.assertIsNotNone(emo_model)
+        self.assertIsNotNone(gra_model)
+        self.assertEqual(calls, [str(emo_jit), str(gra_jit)])
+
     def test_requirements_txt_has_valid_packages_and_plugin_backends(self):
         req_text = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
         self.assertNotIn("skimage==0.0", req_text)
