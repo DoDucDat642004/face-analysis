@@ -1,10 +1,12 @@
-# Face Analysis System (`DetectFace` / `face-analysis`)
+# Face Analysis System (`face-analysis`)
+
+[![Offline Hygiene CI](https://github.com/DoDucDat642004/face-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/DoDucDat642004/face-analysis/actions/workflows/ci.yml)
 
 **Face Detection · Appearance Re-ID Tracking · Emotion · Gender · Race · Age · Normalized Analytics**
 
 ## Overview
 
-**Face Analysis System** (`DetectFace`) is a modular multi-task computer vision pipeline supporting **static images**, **video files**, and **live webcam / RTSP streams**:
+**Face Analysis System** (`face-analysis`) is a modular multi-task computer vision pipeline supporting **static images**, **video files**, and **live webcam / RTSP streams**:
 
 - **Face Detection**: Fine-tuned **YOLOv11n** exported to **OpenVINO** (`640×640`).
 - **Confirmed Multi-Face Tracking & Re-ID**: Purified library **SORT** (7D constant-velocity Kalman + Hungarian IoU) augmented with post-Kalman frame-bounds clamping, strict `min_hits` track confirmation, and illumination-invariant spatial + chromaticity **appearance Re-ID** to prevent identity fragmentation across head motion or brief occlusions.
@@ -19,13 +21,13 @@
 - `face_analysis/analysis/`: Typed aggregation, charts, and rectangular exports (`statistics.py`, `export_csv.py`, `export_excel.py`).
 - `face_analysis/core/safe_http.py`: SSRF-safe, redirect-free, 10 MiB-bounded public HTTP(S) image fetcher blocking loopback, RFC1918, link-local, and cloud metadata IPs.
 - `emotion/`, `gender_race_age/`, `yolo/`: Model definitions, `weights_only=True` / TorchScript loaders, and standalone inference entrypoints.
-- `tests/`: Behavioral & live TorchScript E2E test suite (**26 passing tests** across module boundaries, SSRF guards, LRU-bounded Re-ID `_gallery`, Kalman bounds, and CSV/Excel/chart schemas).
+- `tests/`: Behavioral & live TorchScript E2E test suite (**28 passing tests** (compatible through PyTorch 2.16+) across module boundaries, SSRF guards, LRU-bounded Re-ID `_gallery`, Kalman bounds, and CSV/Excel/chart schemas).
 
 ## Installation
 
 ```bash
-git clone https://github.com/DoDucDat642004/DetectFace.git
-cd DetectFace
+git clone https://github.com/DoDucDat642004/face-analysis.git
+cd face-analysis
 pip install -r requirements.txt
 ```
 
