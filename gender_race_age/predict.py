@@ -1,142 +1,99 @@
-from gender_race_age.packages import *
-from gender_race_age.device import *
+"""Inference functions for single-image, URL, and batched Gender-Race-Age prediction."""
+
+from __future__ import annotations
+
+from io import BytesIO
+from pathlib import Path
+
+import requests
+import torch
+from PIL import Image, UnidentifiedImageError
+
+from face_analysis.core.device import get_device
+from face_analysis.core.labels import IDX_TO_AGE, IDX_TO_GENDER, IDX_TO_RACE
 from gender_race_age.transform_image import transforms_image
 
-device = get_device()
 
-# Map label -> tên lớp
-idx_to_race = {
-    0: "White", 
-    1: "Black", 
-    2: "Latino_Hispanic",
-    3: "Asian",   # East Asian + Southeast Asian
-    4: "Indian"
-}
-
-# Model train với 6 nhóm Age (Binning)
-idx_to_age = {
-    0: "0-9", 
-    1: "10-19", 
-    2: "20-29",
-    3: "30-39",
-    4: "40-59", 
-    5: "60+"
-}
-
-idx_to_gender = {0: "Male", 1: "Female"}
+def _infer_model_device(model, fallback_device=None):
+    if fallback_device is not None:
+        return fallback_device
+    if hasattr(model, "parameters"):
+        try:
+            first_param = next(model.parameters(), None)
+        except (TypeError, RuntimeError):
+            first_param = None
+        if first_param is not None and hasattr(first_param, "device"):
+            return first_param.device
+    return get_device()
 
 
-def load_image(path):
+def load_image(path: str | Path) -> torch.Tensor:
     img = Image.open(path).convert("RGB")
-    return transforms_image(img).unsqueeze(0)  # thêm batch dimension
+    return transforms_image(img).unsqueeze(0)
 
-def decode_age_ordinal(logits):
-    """
-    Decode age theo Ordinal Regression:
-    1. Sigmoid đưa về [0, 1]
-    2. Đếm số lượng node > 0.5
-    """
-    probs = torch.sigmoid(logits)             # (B, C-1)
-    age_idx = (probs > 0.5).sum(dim=1)        # (B,)
-    return age_idx.long()
+
+def decode_age_ordinal(logits: torch.Tensor) -> torch.Tensor:
+    """Decode ordinal age logits by counting cumulative threshold probabilities > 0.5."""
+    probs = torch.sigmoid(logits)
+    return (probs > 0.5).sum(dim=1).long()
 
 
 @torch.inference_mode()
-def predict_from_image(model, image, image_tensor=False):
-    # Xử lý đầu vào
+def predict_from_image(model, image, image_tensor: bool = False, device=None) -> dict[str, str]:
+    target_device = _infer_model_device(model, device)
     if image_tensor:
-        # Truyền Tensor đã xử lý
-        img_tensor = image
-    elif isinstance(image, str):
-        # Đường dẫn ảnh (string) -> Load từ file
-        image_path = image
-        img_tensor = load_image(image_path)
+        img_tensor = image.to(target_device)
+    elif isinstance(image, (str, Path)):
+        img_tensor = load_image(image).to(target_device)
     else:
-        # Đối tượng PIL Image -> Transform trực tiếp
-        img_tensor = transforms_image(image).unsqueeze(0)
-        
-    img_tensor = img_tensor.to(device)
-    
-    # Forward
+        img_tensor = transforms_image(image).unsqueeze(0).to(target_device)
+
     model.eval()
     outputs = model(img_tensor)
 
-    # Decode
-    # Gender & Race: Classification -> Argmax
-    pred_gender_idx = outputs["gender"].argmax(dim=1).item()
-    pred_race_idx   = outputs["race"].argmax(dim=1).item()
-    
-    # Age: Ordinal
-    pred_age_idx = decode_age_ordinal(outputs["age"]).item()
+    pred_gender_idx = int(outputs["gender"].argmax(dim=1).item())
+    pred_race_idx = int(outputs["race"].argmax(dim=1).item())
+    pred_age_idx = int(decode_age_ordinal(outputs["age"]).item())
 
     return {
-        "gender": idx_to_gender[pred_gender_idx],
-        "race": idx_to_race[pred_race_idx],
-        "age": idx_to_age[int(pred_age_idx)],
+        "gender": IDX_TO_GENDER[pred_gender_idx],
+        "race": IDX_TO_RACE[pred_race_idx],
+        "age": IDX_TO_AGE[pred_age_idx],
     }
 
+
 @torch.inference_mode()
-def predict_batch_gra(model, batch_tensor):
-    """
-    Hàm dự đoán GRA theo BATCH.
-    """
+def predict_batch_gra(model, batch_tensor: torch.Tensor) -> list[dict[str, str]]:
+    """Run batched GRA inference using canonical label mappings."""
     model.eval()
-    
-    # Forward pass
     outputs = model(batch_tensor)
-    
-    # Xử lý kết quả
+
     gender_idxs = outputs["gender"].argmax(dim=1).cpu().numpy()
-    race_idxs   = outputs["race"].argmax(dim=1).cpu().numpy()
-    
-    # Age: Decode Ordinal
+    race_idxs = outputs["race"].argmax(dim=1).cpu().numpy()
     age_idxs = decode_age_ordinal(outputs["age"]).cpu().numpy()
 
-    
-    # Gom danh sách kết quả
-    results = []
-    batch_size = batch_tensor.size(0)
-    
-    for i in range(batch_size):
-        results.append({
-            "gender": idx_to_gender[gender_idxs[i]],
-            "race":   idx_to_race[race_idxs[i]],
-            "age":    idx_to_age[int(age_idxs[i])],
-        })
-        
-    return results
+    batch_size = int(batch_tensor.size(0))
+    return [
+        {
+            "gender": IDX_TO_GENDER[int(gender_idxs[i])],
+            "race": IDX_TO_RACE[int(race_idxs[i])],
+            "age": IDX_TO_AGE[int(age_idxs[i])],
+        }
+        for i in range(batch_size)
+    ]
+
 
 @torch.inference_mode()
-def predict_from_url(model, url, show_image=True):
+def predict_from_url(model, url: str, show_image: bool = False, device=None):
+    del show_image
     try:
-        # Gửi request
-        headers = {"User-Agent": "Mozilla/5.0"}
-        response = requests.get(url, headers=headers, timeout=10)
-        response.raise_for_status()
+        from face_analysis.core.safe_http import fetch_safe_image_bytes
 
-        # Kiểm tra dữ liệu hợp lệ
-        content_type = response.headers.get("Content-Type", "")
-        if "image" not in content_type:
-            raise ValueError(f"URL không trả về ảnh. Content-Type: {content_type}")
+        payload = fetch_safe_image_bytes(url, timeout=10)
+        image = Image.open(BytesIO(payload)).convert("RGB")
+    except (UnidentifiedImageError, ValueError, requests.RequestException):
+        return None
 
-        # Mở ảnh
-        image = Image.open(BytesIO(response.content)).convert("RGB")
-
-    except (UnidentifiedImageError, ValueError) as e:
-        print(f"Không thể mở ảnh từ URL: {url}\n {e}")
-        return None, None
-    except Exception as e:
-        print(f"Lỗi khi tải ảnh: {e}")
-        return None, None
-
-    # Hiển thị ảnh
-    if show_image:
-        plt.imshow(image)
-        plt.axis("off")
-        plt.title("Input Image")
-        plt.show()
-
-    # Tiền xử lý
-    img_tensor = transforms_image(image).unsqueeze(0).to(device)
-    return predict_from_image(model, img_tensor, image_tensor=True)
-
+    target_device = _infer_model_device(model, device)
+    img_tensor = transforms_image(image).unsqueeze(0).to(target_device)
+    return predict_from_image(model, img_tensor, image_tensor=True, device=target_device)

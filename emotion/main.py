@@ -1,85 +1,43 @@
-from emotion.packages import *
-from emotion.device import *
+"""Standalone URL face-crop emotion demo entrypoint."""
+
+from __future__ import annotations
+
+from ultralytics import YOLO
+
 from emotion.load_emotion_model import load_model
 from emotion.predict import predict_from_image
+from face_analysis.config import Config
+from face_analysis.core.device import get_device
+from face_analysis.core.url_demo import run_url_face_crop_demo
 
-# Cấu hình
-YOLO_MODEL_PATH = "./yolo/model/yolo11n_openvino_model/"
-EMOTION_MODEL_PATH = "./emotion/model/best_emotion.pth"
+DEFAULT_DEMO_URL = "https://img.lovepik.com/photo/60177/2960.jpg_wh860.jpg"
 
-def predict_single_url_with_crop(url, emotion_model, yolo_model, idx_to_label):
-    try:
-        # Gửi request
-        headers = {"User-Agent": "Mozilla/5.0"}
-        response = requests.get(url, headers=headers, timeout=10)
-        response.raise_for_status()
 
-        # Kiểm tra dữ liệu
-        content_type = response.headers.get("Content-Type", "")
-        if "image" not in content_type:
-            raise ValueError(f"URL không trả về ảnh. Content-Type: {content_type}")
+def main(url: str = DEFAULT_DEMO_URL) -> None:
+    cfg = Config()
+    device = get_device()
+    emo_model, idx_to_label = load_model(
+        path_emotion_model=cfg.EMOTION_MODEL,
+        jit_model_path=cfg.EMOTION_JIT_MODEL,
+        device=device,
+    )
+    if emo_model is None:
+        raise RuntimeError("Emotion model artifact could not be loaded.")
 
-        # Mở ảnh
-        img_pil = Image.open(BytesIO(response.content)).convert("RGB")
-        img_np = np.array(img_pil) 
-        img_bgr = cv2.cvtColor(img_np, cv2.COLOR_RGB2BGR)
+    yolo_model = YOLO(cfg.YOLO_MODEL)
 
-    except (UnidentifiedImageError, ValueError) as e:
-        print(f"Không thể mở ảnh từ URL: {url}\nLý do: {e}")
-        return None, None
-    except Exception as e:
-        print(f"Lỗi khi tải ảnh: {e}")
-        return None, None
-
-    # Phát hiện khuôn mặt
-    results = yolo_model(img_bgr, verbose=False)
-    
-    # Lấy các bounding box
-    boxes = results[0].boxes.xyxy.cpu().numpy()
-    
-    if len(boxes) == 0:
-        print("Không tìm thấy khuôn mặt nào trong ảnh!")
-        return
-
-    print(f"Tìm thấy {len(boxes)} khuôn mặt.")
-
-    # Duyệt qua từng mặt, cắt ra và dự đoán
-    for i, box in enumerate(boxes):
-        x1, y1, x2, y2 = map(int, box[:4])
-        
-        h, w = img_bgr.shape[:2]
-        x1 = max(0, x1)
-        y1 = max(0, y1)
-        x2 = min(w, x2)
-        y2 = min(h, y2)
-        
-        # CẮT KHUÔN MẶT
-        face_crop = img_pil.crop((x1, y1, x2, y2))
-        
-        
-        pred_label, pred_conf, _, probs = predict_from_image(
-            emotion_model, 
-            face_crop, # Truyền ảnh mặt đã cắt
-            idx_to_label, 
-            image_tensor=False
+    def _format_prediction(face_crop, idx: int) -> str:
+        pred_label, pred_conf, _, _ = predict_from_image(
+            emo_model,
+            face_crop,
+            idx_to_label,
+            image_tensor=False,
+            device=device,
         )
-        
-        print(f"Face {i+1}: {pred_label} ({pred_conf:.2f})")
+        return f"Face {idx}: {pred_label} ({pred_conf:.2f})"
+
+    run_url_face_crop_demo(url, yolo_model, _format_prediction, conf=cfg.YOLO_CONF)
+
 
 if __name__ == "__main__":
-    # Load Models
-    device = get_device()
-    
-    # Load Emotion
-    emo_model, idx_to_label = load_model(EMOTION_MODEL_PATH)
-    emo_model.to(device)
-    
-    # Load YOLO
-    yolo_model = YOLO(YOLO_MODEL_PATH)
-    
-    test_url = "https://img.lovepik.com/photo/60177/2960.jpg_wh860.jpg"
-    
-    if emo_model:
-        predict_single_url_with_crop(test_url, emo_model, yolo_model, idx_to_label)
-
-# Run : python -m emotion.main
+    main()

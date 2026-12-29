@@ -1,122 +1,111 @@
-from emotion.packages import *
-from emotion.device import *
+"""Inference functions for single-image, URL, and batched emotion classification."""
+
+from __future__ import annotations
+
+from io import BytesIO
+from pathlib import Path
+
+import requests
+import torch
+import torch.nn.functional as F
+from PIL import Image, UnidentifiedImageError
+
 from emotion.transforms_image import transforms_image
+from face_analysis.core.device import get_device
 
-device = get_device()
 
-_CACHED_LABELS = None 
+def _infer_model_device(model, fallback_device=None):
+    if fallback_device is not None:
+        return fallback_device
+    if hasattr(model, "parameters"):
+        try:
+            first_param = next(model.parameters(), None)
+        except (TypeError, RuntimeError):
+            first_param = None
+        if first_param is not None and hasattr(first_param, "device"):
+            return first_param.device
+    return get_device()
 
-def load_image(path) -> torch.Tensor:
+
+def load_image(path: str | Path) -> torch.Tensor:
     img = Image.open(path).convert("RGB")
-    return transforms_image(img).unsqueeze(0)  # thêm batch dimension
+    return transforms_image(img).unsqueeze(0)
+
 
 @torch.inference_mode()
-def predict_from_image(model, image, idx_to_label, top_k=3, image_tensor=False, show_plot=False):
-    global _CACHED_LABELS
-    
-    if _CACHED_LABELS is None:
-        _CACHED_LABELS = [idx_to_label[i] for i in range(len(idx_to_label))]
+def predict_from_image(
+    model,
+    image,
+    idx_to_label: dict[int, str],
+    top_k: int = 3,
+    image_tensor: bool = False,
+    show_plot: bool = False,
+    device=None,
+):
+    del top_k, show_plot  # Preserved in signature for caller compatibility without UI side effects
+    target_device = _infer_model_device(model, device)
+    ordered_labels = [idx_to_label[i] for i in range(len(idx_to_label))]
 
-    # Xử lý đầu vào
     if image_tensor:
-        # Nếu truyền Tensor đã xử lý
-        img_tensor = image
-    elif isinstance(image, str):
-        # Nếu là đường dẫn ảnh (string) -> Load từ file
-        img_tensor = load_image(image).to(device)
+        img_tensor = image.to(target_device)
+    elif isinstance(image, (str, Path)):
+        img_tensor = load_image(image).to(target_device)
     else:
-        # Nếu là đối tượng PIL Image (ví dụ từ crop cắt ra) -> Transform trực tiếp
-        img_tensor = transforms_image(image).unsqueeze(0).to(device)
+        img_tensor = transforms_image(image).unsqueeze(0).to(target_device)
 
-    # Dự đoán
+    model.eval()
     outputs = model(img_tensor)
     probs = F.softmax(outputs, dim=1)
-    
-    # Lấy Top-1
     max_conf, max_idx = torch.max(probs, dim=1)
-    
-    pred_label = _CACHED_LABELS[max_idx.item()]
-    pred_conf = max_conf.item()
 
-    # Chuyển sang Numpy khi cần vẽ biểu đồ
-    probs_np = probs.cpu().numpy()[0] 
-    
-    # probs_np: mảng xác suất
-    # _CACHED_LABELS: danh sách tên
-    return pred_label, pred_conf, _CACHED_LABELS, probs_np
+    pred_label = ordered_labels[int(max_idx.item())]
+    pred_conf = float(max_conf.item())
+    probs_np = probs.cpu().numpy()[0]
+    return pred_label, pred_conf, ordered_labels, probs_np
+
 
 @torch.inference_mode()
-def predict_from_url(model, url, idx_to_label, top_k=3, show_image=False):
-
+def predict_from_url(
+    model,
+    url: str,
+    idx_to_label: dict[int, str],
+    top_k: int = 3,
+    show_image: bool = False,
+    device=None,
+):
+    del show_image
     try:
-        # Gửi request
-        headers = {"User-Agent": "Mozilla/5.0"}
-        response = requests.get(url, headers=headers, timeout=10)
-        response.raise_for_status()
+        from face_analysis.core.safe_http import fetch_safe_image_bytes
 
-        # Kiểm tra dữ liệu hợp lệ
-        content_type = response.headers.get("Content-Type", "")
-        if "image" not in content_type:
-            raise ValueError(f"URL không trả về ảnh. Content-Type: {content_type}")
-
-        # Mở ảnh
-        image = Image.open(BytesIO(response.content)).convert("RGB")
-
-    except (UnidentifiedImageError, ValueError) as e:
-        print(f"Không thể mở ảnh từ URL: {url}\nLý do: {e}")
-        return None, None
-    except Exception as e:
-        print(f"Lỗi khi tải ảnh: {e}")
+        payload = fetch_safe_image_bytes(url, timeout=10)
+        image = Image.open(BytesIO(payload)).convert("RGB")
+    except (UnidentifiedImageError, ValueError, requests.RequestException):
         return None, None
 
-    # Hiển thị ảnh
-    if show_image:
-        plt.imshow(image)
-        plt.axis("off")
-        plt.title("Input Image")
-        plt.show()
-
-    # Tiền xử lý
-    img_tensor = transforms_image(image).unsqueeze(0).to(device)
-
-    # Dự đoán
-    return predict_from_image(model, img_tensor, idx_to_label, top_k=top_k, image_tensor=True)
+    target_device = _infer_model_device(model, device)
+    img_tensor = transforms_image(image).unsqueeze(0).to(target_device)
+    return predict_from_image(
+        model,
+        img_tensor,
+        idx_to_label,
+        top_k=top_k,
+        image_tensor=True,
+        device=target_device,
+    )
 
 
 @torch.inference_mode()
-def predict_batch_emotion(model, batch_tensor, idx_to_label):
-    """
-    Hàm dự đoán theo BATCH.
-    
-    Args:
-        model: Model đã load.
-        batch_tensor: Tensor đầu vào (Batch_Size, C, H, W).
-        idx_to_label: Dictionary map index -> tên nhãn.
-        
-    Returns:
-        batch_labels: List[str] - Danh sách nhãn dự đoán từng ảnh.
-        batch_confs: List[float] - Danh sách độ tin cậy từng ảnh.
-        batch_probs: Numpy Array - Mảng xác suất (Batch_Size, Num_Classes).
-    """
+def predict_batch_emotion(model, batch_tensor: torch.Tensor, idx_to_label: dict[int, str]):
+    """Run batched emotion inference and return ``(labels, confidences, prob_matrix)``."""
     model.eval()
-    
-    # Dự đoán
-    # outputs shape: (Batch_Size, Num_Classes)
     outputs = model(batch_tensor)
     probs = F.softmax(outputs, dim=1)
-
-    # max_confs, max_idxs shape: (Batch_Size,)
     max_confs, max_idxs = torch.max(probs, dim=1)
 
-    # Chuyển dữ liệu về CPU Numpy xử lý danh sách
     idxs_np = max_idxs.cpu().numpy()
     confs_np = max_confs.cpu().numpy()
     probs_np = probs.cpu().numpy()
 
-    # Map index -> label cho từng phần tử trong batch
-    batch_labels = [idx_to_label[i] for i in idxs_np]
+    batch_labels = [idx_to_label[int(i)] for i in idxs_np]
     batch_confs = [float(c) for c in confs_np]
-
     return batch_labels, batch_confs, probs_np
-
-

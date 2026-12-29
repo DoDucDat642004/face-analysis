@@ -1,71 +1,63 @@
-from emotion.packages import *
-from emotion.device import *
+"""Offline-safe TorchScript-first Emotion model loader decoupled from training checkpoints."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import torch
+
 from emotion.emotion_model import EmotionEfficientNet
+from face_analysis.core.device import get_device
+from face_analysis.core.labels import EMOTION_TO_IDX, IDX_TO_EMOTION
 
-def load_model(path_emotion_model="./emotion/model/best_emotion.pth"):
+MODULE_DIR = Path(__file__).resolve().parent
+DEFAULT_CKPT_PATH = MODULE_DIR / "model/best_emotion.pth"
+DEFAULT_JIT_PATH = MODULE_DIR / "model/model_emotion.pt"
 
-    # Cấu hình thiết bị
-    device = get_device()
-    
-    # Kiểm tra file trọng số
-    if not os.path.exists(path_emotion_model):
-        print(f"Không tìm thấy file checkpoint tại: {path_emotion_model}")
+
+def load_model(
+    path_emotion_model: str | Path | None = None,
+    jit_model_path: str | Path | None = None,
+    device=None,
+):
+    """Load the TorchScript Emotion model directly when present; convert checkpoint only if needed."""
+    target_device = device if device is not None else get_device()
+    ckpt_path = Path(path_emotion_model) if path_emotion_model is not None else DEFAULT_CKPT_PATH
+
+    if jit_model_path is not None:
+        resolved_jit = Path(jit_model_path)
+    elif ckpt_path.name == "model_emotion.pt":
+        resolved_jit = ckpt_path
+    else:
+        resolved_jit = DEFAULT_JIT_PATH
+
+    if resolved_jit.is_file():
+        emotion_model = torch.jit.load(str(resolved_jit), map_location=target_device)
+        emotion_model.to(target_device)
+        emotion_model.eval()
+        return emotion_model, dict(IDX_TO_EMOTION)
+
+    if not ckpt_path.is_file():
         return None, None
 
-    # Load checkpoint lấy thông tin nhãn (labels)
-    checkpoint = torch.load(path_emotion_model, map_location=device)
-    
-    # Khôi phục dictionary map từ index sang tên nhãn (VD: 0 -> 'angry')
-    label_to_idx = checkpoint["label_to_idx"]
-    idx_to_label = {idx: label for label, idx in label_to_idx.items()}
+    checkpoint = torch.load(str(ckpt_path), map_location=target_device, weights_only=True)
+    label_to_idx = checkpoint.get("label_to_idx", EMOTION_TO_IDX)
+    idx_to_label = {int(idx): str(label) for label, idx in label_to_idx.items()}
 
-    # Đường dẫn file model (JIT/TorchScript)
-    jit_model_path = "./emotion/model/model_emotion.pt"
+    emotion_model = EmotionEfficientNet(num_classes=len(idx_to_label))
+    state_dict = checkpoint["model_state"]
+    cleaned_state = {
+        (k[len("module."):] if k.startswith("module.") else k): v
+        for k, v in state_dict.items()
+    }
+    emotion_model.load_state_dict(cleaned_state, strict=True)
+    emotion_model.to(target_device).float().eval()
 
-    if not os.path.exists(jit_model_path):
-        
-        emotion_model = EmotionEfficientNet(num_classes=len(idx_to_label))
-
-
-        state_dict = checkpoint["model_state"]
-        new_state_dict = {}
-        for k, v in state_dict.items():
-            if k.startswith("module."):
-                new_state_dict[k.replace("module.", "")] = v
-            else:
-                new_state_dict[k] = v
-
-        # Load trọng số
-        emotion_model.load_state_dict(new_state_dict, strict=True)
-        emotion_model.to(device)
-        emotion_model.float()
-        emotion_model.eval()
-
-        # Freeze
-        # for m in emotion_model.modules():
-        #     if isinstance(m, nn.BatchNorm2d):
-        #         m.eval()
-        #         m.weight.requires_grad = False
-        #         m.bias.requires_grad = False
-
-        try:
-            # Tạo dummy input trace model
-            # Input size transforms (1 channel, 112x112)
-            dummy_input = torch.randn(1, 1, 112, 112).to(device)
-            scripted_model = torch.jit.trace(emotion_model, dummy_input)
-            
-            # Lưu model đã tối ưu
-            os.makedirs(os.path.dirname(jit_model_path), exist_ok=True)
-            scripted_model.save(jit_model_path)
-            print(f"Đã lưu model : {jit_model_path}")
-        except Exception as e:
-            print(f"Không thể chuyển sang JIT, sử dụng model thường. Lỗi: {e}")
-            return emotion_model, idx_to_label
-
-    # Load model JIT
-    emotion_model = torch.jit.load(jit_model_path, map_location=device)
-    emotion_model.to(device)
-    emotion_model.eval()
-        
-    print(f"Emotion model loaded on {device}")
-    return emotion_model, idx_to_label
+    try:
+        dummy_input = torch.randn(1, 1, 112, 112).to(target_device)
+        scripted_model = torch.jit.trace(emotion_model, dummy_input)
+        resolved_jit.parent.mkdir(parents=True, exist_ok=True)
+        scripted_model.save(str(resolved_jit))
+        return scripted_model, idx_to_label
+    except (RuntimeError, TypeError, OSError):
+        return emotion_model, idx_to_label

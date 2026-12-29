@@ -1,37 +1,51 @@
-
-# Bỏ qua bytecode ở mọi thư mục con
+# Bytecode & Python caches
 __pycache__/
 *.py[cod]
 *$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
 
-# MÔI TRƯỜNG ẢO (Virtual Env)
+# Virtual environments
 venv/
 .venv/
 env/
 .env/
 my_env/
 
-# IDEs & Editors
+# IDEs & OS metadata
 .idea/
 .vscode/
 *.swp
 *.swo
 .DS_Store
+Thumbs.db
 
-# LOGS & DEBUG
+# Logs & backups
 logs/
 *.log
+requirements.txt.bak
 
-# DATA & OUTPUT 
-output/**/*.mp4
+# Media & generated runtime outputs
+output/
 input/**/*.mp4
 *.mp4
 
+# Training-resume checkpoints & duplicate Kaggle archives
+# (Runtime inference uses TorchScript model_emotion.pt, model_gra.pt, and yolo11n_openvino_model/)
+*.zip
+emotion/model/best_emotion.pth
+gender_race_age/model/best_model.pt
+yolo/model/yolo11n.pt
+yolo/source_code/detect/
 
-# ENVIRONMENT VARIABLES
+# Environment variables
 .env
-.env.local
-.env.*.local
-
-# REQUIREMENTS
-requirements.txt.bakoutput/
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.*.example
+!.env.*.sample
+!.env.*.template

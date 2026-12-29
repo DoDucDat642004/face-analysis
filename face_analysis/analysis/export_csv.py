@@ -1,42 +1,49 @@
-from pathlib import Path
+"""CSV export utilities keeping per-person entities and per-frame timeline events separate."""
+
+from __future__ import annotations
+
 import csv
+from pathlib import Path
 
-def export_people_csv(summary, output_dir="output"):
-    """
-    Xuất dữ liệu tóm tắt (summary) file CSV.
+from face_analysis.core.records import AnalysisReport
 
-    Args:
-        summary (dict): Dictionary chứa dữ liệu dạng cột. 
-                        Ví dụ: {'Name': ['A', 'B'], 'Age': [20, 25]}
-        output_dir (str): Tên thư mục đầu ra (mặc định là "output").
+PEOPLE_CSV_COLUMNS = [
+    "person_id",
+    "emotion",
+    "gender",
+    "race",
+    "age",
+    "mean_emotion_conf",
+    "frames_seen",
+]
 
-    Returns:
-        Path: Đường dẫn tuyệt đối đến file CSV vừa tạo.
-    """
-    
-    # Đường dẫn thư mục
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+TIMELINE_CSV_COLUMNS = [
+    "person_id",
+    "frame",
+    "time",
+    "emotion",
+    "confidence",
+]
 
-    # Định nghĩa đường dẫn cho file CSV
-    csv_path = output_dir / "people_summary.csv"
 
-    # Lấy danh sách các keys để làm tiêu đề cột (Header)
-    keys = summary.keys()
-    
-    rows = zip(*summary.values())
+def export_people_csv(report: AnalysisReport, output_dir: str | Path = "output") -> Path:
+    """Write ``people_summary.csv`` (1 row/person) and ``emotion_timeline.csv`` (1 row/frame event)."""
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Ghi file CSV
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        
-        # Ghi hàng tiêu đề
-        writer.writerow(keys)
-        
-        # Ghi nội dung dữ liệu
-        for row in rows:
-            writer.writerow(row)
+    people_csv_path = out_dir / "people_summary.csv"
+    with people_csv_path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=PEOPLE_CSV_COLUMNS)
+        writer.writeheader()
+        for person in report.people:
+            writer.writerow(person.to_dict())
 
-    print(f"CSV saved: {csv_path.resolve()}")
-    
-    return csv_path
+    if report.timeline:
+        timeline_csv_path = out_dir / "emotion_timeline.csv"
+        with timeline_csv_path.open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=TIMELINE_CSV_COLUMNS)
+            writer.writeheader()
+            for obs in report.timeline:
+                writer.writerow(obs.to_dict())
+
+    return people_csv_path

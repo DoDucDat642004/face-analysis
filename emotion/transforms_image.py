@@ -1,18 +1,14 @@
-from emotion.packages import *
+"""Grayscale preprocessing transform for the 112x112 Emotion EfficientNet-B0 model."""
 
-# Kích thước ảnh đầu vào
-emotion_image_size = 112
+from __future__ import annotations
+
+from torchvision import transforms
+
+EMOTION_IMAGE_SIZE = 112
 
 transforms_image = transforms.Compose([
-    # Ảnh xám (Grayscale)
     transforms.Grayscale(num_output_channels=1),
-
-    # Resize ảnh
-    transforms.Resize((emotion_image_size, emotion_image_size)),
-
-    # Chuyển đổi ảnh PIL/NumPy (0-255) sang Tensor (0.0-1.0)
+    transforms.Resize((EMOTION_IMAGE_SIZE, EMOTION_IMAGE_SIZE)),
     transforms.ToTensor(),
-
-    # Chuẩn hóa (Normalize)
     transforms.Normalize(mean=[0.5], std=[0.5]),
 ])
