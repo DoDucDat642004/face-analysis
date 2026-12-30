@@ -77,7 +77,7 @@ def process_frame(
         tracked_faces = tracker.update(detections, frame_shape=(h, w), frame=frame_orig)
     else:
         tracked_faces = [
-            [int(round(d[0])), int(round(d[1])), int(round(d[2])), int(round(d[3])), pid]
+            [round(d[0]), round(d[1]), round(d[2]), round(d[3]), pid]
             for pid, d in enumerate(detections, start=1)
         ]
 

@@ -47,7 +47,7 @@ def load_model(
     emotion_model = EmotionEfficientNet(num_classes=len(idx_to_label))
     state_dict = checkpoint["model_state"]
     cleaned_state = {
-        (k[len("module."):] if k.startswith("module.") else k): v
+        (k.removeprefix("module.")): v
         for k, v in state_dict.items()
     }
     emotion_model.load_state_dict(cleaned_state, strict=True)

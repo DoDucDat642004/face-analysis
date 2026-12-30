@@ -15,7 +15,7 @@ def majority_vote(values: list[str]) -> str | None:
     if not cleaned:
         return None
     counts = Counter(cleaned)
-    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+    return min(counts.items(), key=lambda item: (-item[1], item[0]))[0]
 
 
 @dataclass(frozen=True)

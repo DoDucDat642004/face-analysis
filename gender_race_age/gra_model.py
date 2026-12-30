@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Dict
-
 import torch
-import torch.nn as nn
+from torch import nn
 from torchvision.models import EfficientNet_B0_Weights, efficientnet_b0
 
 from face_analysis.core.attention import SpatialAttention
@@ -72,7 +70,7 @@ class MultiTaskEfficientNetB0(nn.Module):
         self.loss_age_fn = nn.BCEWithLogitsLoss()
         self.log_vars = nn.Parameter(torch.zeros((3,)))
 
-    def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
         x = self.features(x)
         x = self.spatial_attention(x)
         x = self.pool(x).flatten(1)

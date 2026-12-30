@@ -1,7 +1,8 @@
 """Regression tests for DetectFace SSRF protection, weights_only=True, bounded Re-ID gallery, and CI pip install."""
 
-from pathlib import Path
 import unittest
+from pathlib import Path
+
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]

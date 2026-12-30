@@ -10,10 +10,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-# Pre-load matplotlib Agg canvas before any targeted sys.modules patches so submodules stay bound.
-import matplotlib.backends.backend_agg  # noqa: F401
-import matplotlib.figure  # noqa: F401
 import pandas as pd
+
+# Pre-load matplotlib Agg canvas before any targeted sys.modules patches so submodules stay bound.
+importlib.import_module("matplotlib.backends.backend_agg")
+importlib.import_module("matplotlib.figure")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:

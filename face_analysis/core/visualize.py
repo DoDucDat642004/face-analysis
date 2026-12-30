@@ -24,7 +24,7 @@ def draw_emotion_bars(frame, probs, labels: list[str], x: int, y: int) -> None:
     """Draw horizontal per-class emotion probability bars adjacent to a face box."""
     for idx, label in enumerate(labels):
         yy = y + idx * 20
-        bar_width = max(0, min(100, int(round(100.0 * float(probs[idx])))))
+        bar_width = max(0, min(100, round(100.0 * float(probs[idx]))))
         cv2.rectangle(frame, (x, yy), (x + 100, yy + 15), (80, 80, 80), 1)
         cv2.rectangle(frame, (x, yy), (x + bar_width, yy + 15), (0, 255, 0), -1)
         cv2.putText(

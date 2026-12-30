@@ -10,6 +10,8 @@ Adapted from Alex Bewley's SORT (https://github.com/abewley/sort, GPLv3) with:
 
 from __future__ import annotations
 
+import importlib.util
+
 import numpy as np
 
 try:
@@ -56,13 +58,11 @@ def _create_kalman_filter(dim_x: int = 7, dim_z: int = 4):
 def linear_assignment(cost_matrix: np.ndarray) -> np.ndarray:
     if cost_matrix.size == 0:
         return np.empty((0, 2), dtype=int)
-    try:
+    if importlib.util.find_spec("lap") is not None:
         import lap
 
         _, x, _ = lap.lapjv(cost_matrix, extend_cost=True)
         return np.array([[x[i], i] for i in range(len(x)) if x[i] >= 0], dtype=int)
-    except ImportError:
-        pass
     try:
         from scipy.optimize import linear_sum_assignment
 

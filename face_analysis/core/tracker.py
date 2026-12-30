@@ -100,7 +100,7 @@ class FaceTracker:
         y2: float,
         bounds: tuple[int, int] | None,
     ) -> tuple[int, int, int, int] | None:
-        ix1, iy1, ix2, iy2 = int(round(x1)), int(round(y1)), int(round(x2)), int(round(y2))
+        ix1, iy1, ix2, iy2 = round(x1), round(y1), round(x2), round(y2)
         if bounds is not None:
             h, w = bounds
             ix1 = max(0, min(w, ix1))
@@ -242,7 +242,7 @@ class FaceTracker:
             clamped = self._clamp_box(trk[0], trk[1], trk[2], trk[3], bounds)
             if clamped is None:
                 continue
-            raw_id = int(round(trk[4]))
+            raw_id = round(trk[4])
             if raw_id in self._raw_to_canonical:
                 reserved_canonical_ids.add(self._raw_to_canonical[raw_id])
             parsed_tracks.append((*clamped, raw_id))

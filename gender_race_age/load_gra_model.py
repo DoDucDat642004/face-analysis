@@ -41,7 +41,7 @@ def load_model(
         ignore_prefixes = ("criterion_", "log_var_")
         filtered_state = {}
         for key, value in state_dict.items():
-            clean_key = key[len("module."):] if key.startswith("module.") else key
+            clean_key = key.removeprefix("module.")
             if any(clean_key.startswith(prefix) for prefix in ignore_prefixes):
                 continue
             filtered_state[clean_key] = value
